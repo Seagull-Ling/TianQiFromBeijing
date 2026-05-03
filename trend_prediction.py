@@ -19,7 +19,6 @@ from datetime import datetime, timedelta
 from sklearn.linear_model import LinearRegression
 from sklearn.preprocessing import PolynomialFeatures
 from sklearn.metrics import mean_squared_error, mean_absolute_error
-from statsmodels.tsa.holtwinters import ExponentialSmoothing
 
 dic = {"Aotizhongxin": "奥体中心", "Changping": "昌平", "Dingling": "定陵", "Dongsi": "东四", "Guanyuan": "官园",
        "Gucheng": "古城", "Huairou": "怀柔", "Nongzhanguan": "农展馆", "Shunyi": "顺义", "Tiantan": "天坛", "Wanliu": "万柳",
@@ -97,12 +96,23 @@ def exponential_smoothing_prediction(data, column, forecast_days=30):
     series = data[column].values
     dates = data['Date'].values
     
+    use_statsmodels = False
     try:
-        model = ExponentialSmoothing(series, trend='add', seasonal=None, initialization_method="estimated")
-        fit = model.fit()
-        fitted = fit.fittedvalues
-        forecast = fit.forecast(forecast_days)
-    except:
+        from statsmodels.tsa.holtwinters import ExponentialSmoothing
+        use_statsmodels = True
+    except ImportError:
+        use_statsmodels = False
+    
+    if use_statsmodels:
+        try:
+            model = ExponentialSmoothing(series, trend='add', seasonal=None, initialization_method="estimated")
+            fit = model.fit()
+            fitted = fit.fittedvalues
+            forecast = fit.forecast(forecast_days)
+        except:
+            use_statsmodels = False
+    
+    if not use_statsmodels:
         alpha = 0.3
         fitted = np.zeros(len(series))
         fitted[0] = series[0]
@@ -114,14 +124,19 @@ def exponential_smoothing_prediction(data, column, forecast_days=30):
     train_size = int(len(series) * 0.8)
     train, test = series[:train_size], series[train_size:]
     
-    try:
-        model_test = ExponentialSmoothing(train, trend='add', seasonal=None, initialization_method="estimated")
-        fit_test = model_test.fit()
-        test_forecast = fit_test.forecast(len(test))
-        mse = mean_squared_error(test, test_forecast)
-        mae = mean_absolute_error(test, test_forecast)
-        rmse = np.sqrt(mse)
-    except:
+    if use_statsmodels:
+        try:
+            from statsmodels.tsa.holtwinters import ExponentialSmoothing
+            model_test = ExponentialSmoothing(train, trend='add', seasonal=None, initialization_method="estimated")
+            fit_test = model_test.fit()
+            test_forecast = fit_test.forecast(len(test))
+            mse = mean_squared_error(test, test_forecast)
+            mae = mean_absolute_error(test, test_forecast)
+            rmse = np.sqrt(mse)
+        except:
+            use_statsmodels = False
+    
+    if not use_statsmodels:
         alpha = 0.3
         test_fitted = np.zeros(len(train))
         test_fitted[0] = train[0]

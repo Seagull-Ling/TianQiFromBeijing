@@ -6,7 +6,6 @@
     <title>北京市空气质量数据分析仪表板</title>
     
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <link rel="stylesheet" href="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.css" />
     
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -309,9 +308,10 @@
             border-radius: 15px;
             overflow: hidden;
             box-shadow: 0 5px 20px rgba(0,0,0,0.1);
+            border: 1px solid #ddd;
         }
         
-        #map, #heatmap {
+        #stationMap, #heatmapMap {
             height: 100%;
             width: 100%;
         }
@@ -500,6 +500,30 @@
             .stats-grid {
                 grid-template-columns: repeat(2, 1fr);
             }
+        }
+        
+        .map-placeholder {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: 100%;
+            background: #f8f9fa;
+            color: #666;
+            font-size: 1.1rem;
+        }
+        
+        .custom-marker {
+            background: transparent !important;
+            border: none !important;
+        }
+        
+        .leaflet-popup-content-wrapper {
+            border-radius: 8px;
+            box-shadow: 0 5px 20px rgba(0,0,0,0.2);
+        }
+        
+        .leaflet-popup-tip {
+            box-shadow: 0 5px 20px rgba(0,0,0,0.2);
         }
     </style>
 </head>
@@ -690,7 +714,7 @@
                         <h3>🗺️ 监测站点地理分布图</h3>
                         <p style="margin-bottom: 15px; color: #666;">
                             地图显示北京市12个空气质量监测站点的位置，标记颜色根据污染物浓度变化。
-                            <br>点击标记可查看站点详细信息。
+                            <br>点击标记可查看站点详细信息。地图使用Leaflet.js + OpenStreetMap本地渲染。
                         </p>
                         <div class="map-container">
                             <div id="stationMap"></div>
@@ -704,6 +728,7 @@
                         <h3>🔥 污染分布热力图</h3>
                         <p style="margin-bottom: 15px; color: #666;">
                             基于监测站点位置的污染浓度热力图，颜色越深表示污染越严重。
+                            <br>使用Leaflet Heatmap插件本地渲染，不依赖外部服务。
                         </p>
                         <div class="map-container">
                             <div id="heatmapMap"></div>
@@ -793,8 +818,16 @@
 
     <script>
         let dailyChart, monthlyChart, boxplotChart, comparisonChart, comparisonMonthlyChart;
-        let stationMap, heatmapMap, heatLayer;
+        let stationMap = null;
+        let heatmapMap = null;
+        let heatLayer = null;
         let currentData = null;
+        
+        let stationMapInitialized = false;
+        let heatmapMapInitialized = false;
+        
+        let lastMapData = null;
+        let lastHeatmapData = null;
         
         const pollutantRanges = {
             PM25: { min: 0, max: 400 },
@@ -822,7 +855,6 @@
         
         document.addEventListener('DOMContentLoaded', function() {
             initializeTabs();
-            initializeMaps();
             loadData();
             
             document.getElementById('applyFilters').addEventListener('click', loadData);
@@ -843,32 +875,113 @@
                     });
                     document.getElementById(tabName).classList.add('active');
                     
-                    if (tabName === 'map' && stationMap) {
-                        setTimeout(() => stationMap.invalidateSize(), 100);
+                    if (tabName === 'map') {
+                        ensureStationMapReady();
                     }
-                    if (tabName === 'heatmap' && heatmapMap) {
-                        setTimeout(() => heatmapMap.invalidateSize(), 100);
+                    
+                    if (tabName === 'heatmap') {
+                        ensureHeatmapMapReady();
                     }
                 });
             });
         }
         
-        function initializeMaps() {
+        function ensureStationMapReady() {
+            if (!stationMapInitialized) {
+                initStationMap();
+                stationMapInitialized = true;
+            }
+            
+            if (stationMap) {
+                stationMap.invalidateSize();
+                
+                if (lastMapData) {
+                    updateStationMap(lastMapData);
+                }
+            }
+            
+            requestAnimationFrame(function() {
+                if (stationMap) {
+                    stationMap.invalidateSize();
+                }
+            });
+        }
+        
+        function ensureHeatmapMapReady() {
+            if (!heatmapMapInitialized) {
+                initHeatmapMap();
+                heatmapMapInitialized = true;
+            }
+            
+            if (heatmapMap) {
+                heatmapMap.invalidateSize();
+                
+                if (lastHeatmapData) {
+                    updateHeatmap(lastHeatmapData);
+                }
+            }
+            
+            requestAnimationFrame(function() {
+                if (heatmapMap) {
+                    heatmapMap.invalidateSize();
+                }
+            });
+        }
+        
+        function initStationMap() {
+            const mapContainer = document.getElementById('stationMap');
+            if (!mapContainer) {
+                console.error('Map container not found');
+                return;
+            }
+            
+            mapContainer.style.height = '500px';
+            mapContainer.style.width = '100%';
+            
             const beijingCenter = [39.9042, 116.4074];
             
-            stationMap = L.map('stationMap').setView(beijingCenter, 10);
+            stationMap = L.map('stationMap', {
+                center: beijingCenter,
+                zoom: 10
+            });
             
             L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
                 attribution: '© OpenStreetMap contributors',
                 maxZoom: 19
             }).addTo(stationMap);
             
-            heatmapMap = L.map('heatmapMap').setView(beijingCenter, 10);
+            stationMap.whenReady(function() {
+                console.log('Station map initialized');
+                stationMap.invalidateSize();
+            });
+        }
+        
+        function initHeatmapMap() {
+            const mapContainer = document.getElementById('heatmapMap');
+            if (!mapContainer) {
+                console.error('Heatmap container not found');
+                return;
+            }
+            
+            mapContainer.style.height = '500px';
+            mapContainer.style.width = '100%';
+            
+            const beijingCenter = [39.9042, 116.4074];
+            
+            heatmapMap = L.map('heatmapMap', {
+                center: beijingCenter,
+                zoom: 10
+            });
             
             L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
                 attribution: '© OpenStreetMap contributors',
                 maxZoom: 19
             }).addTo(heatmapMap);
+            
+            heatmapMap.whenReady(function() {
+                console.log('Heatmap map initialized');
+                heatmapMap.invalidateSize();
+            });
         }
         
         function showLoading() {
@@ -1058,42 +1171,19 @@
             const quarterly = data.quarterly_data || {};
             
             const quarters = Object.keys(quarterly);
-            const datasets = quarters.map((q, i) => {
-                const values = quarterly[q];
-                values.sort((a, b) => a - b);
-                const q1 = values[Math.floor(values.length * 0.25)];
-                const median = values[Math.floor(values.length * 0.5)];
-                const q3 = values[Math.floor(values.length * 0.75)];
-                const min = values[0];
-                const max = values[values.length - 1];
-                
-                return {
-                    label: q,
-                    data: [{
-                        x: q,
-                        y: [min, q1, median, q3, max]
-                    }],
-                    backgroundColor: chartColors[i % chartColors.length]
-                };
-            });
             
             if (boxplotChart) {
                 boxplotChart.destroy();
             }
             
             const labels = Object.keys(quarterly);
-            const allValues = [];
-            quarters.forEach(q => {
-                allValues.push(...quarterly[q]);
-            });
-            allValues.sort((a, b) => a - b);
             
             boxplotChart = new Chart(ctx, {
                 type: 'line',
                 data: {
                     labels: labels,
                     datasets: [{
-                        label: `${data.pollutant_name} 季度分布`,
+                        label: `${data.pollutant_name} 季度中位数`,
                         data: labels.map((q, i) => {
                             const values = quarterly[q] || [];
                             values.sort((a, b) => a - b);
@@ -1288,39 +1378,57 @@
                 if (!response.ok) return;
                 
                 const data = await response.json();
-                updateStationMap(data);
+                lastMapData = data;
+                
+                if (stationMapInitialized && stationMap) {
+                    updateStationMap(data);
+                }
             } catch (error) {
                 console.error('加载地图数据失败:', error);
             }
         }
         
+        let stationMarkers = [];
+        let heatmapMarkers = [];
+        
         function updateStationMap(data) {
-            stationMap.eachLayer(function(layer) {
-                if (layer instanceof L.Marker) {
-                    stationMap.removeLayer(layer);
-                }
+            if (!stationMap) return;
+            
+            stationMarkers.forEach(marker => {
+                stationMap.removeLayer(marker);
             });
+            stationMarkers = [];
             
             const stations = data.stations || [];
             const valueRange = data.value_range || { min: 0, max: 100 };
             
+            if (stations.length === 0) {
+                console.warn('No station data found');
+                return;
+            }
+            
             stations.forEach(station => {
+                if (!station.latitude || !station.longitude) {
+                    console.warn('Station missing coordinates:', station);
+                    return;
+                }
+                
                 const color = getColorForValue(station.mean, valueRange.min, valueRange.max);
                 
                 const markerHtml = `
                     <div style="
                         background: ${color};
-                        width: 30px;
-                        height: 30px;
+                        width: 35px;
+                        height: 35px;
                         border-radius: 50%;
                         border: 3px solid white;
-                        box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+                        box-shadow: 0 3px 15px rgba(0,0,0,0.4);
                         display: flex;
                         align-items: center;
                         justify-content: center;
                         color: white;
                         font-weight: bold;
-                        font-size: 10px;
+                        font-size: 11px;
                     ">
                         ${Math.round(station.mean)}
                     </div>
@@ -1329,26 +1437,32 @@
                 const icon = L.divIcon({
                     html: markerHtml,
                     className: 'custom-marker',
-                    iconSize: [30, 30],
-                    iconAnchor: [15, 15]
+                    iconSize: [35, 35],
+                    iconAnchor: [17, 17]
                 });
                 
                 const marker = L.marker([station.latitude, station.longitude], { icon: icon })
                     .addTo(stationMap);
                 
+                stationMarkers.push(marker);
+                
                 const popupContent = `
-                    <div class="tooltip">
-                        <strong>${station.station_name}</strong><br>
-                        区域: ${station.district}<br>
-                        ${data.pollutant_name} 平均值: ${station.mean} ${data.unit}<br>
-                        最大值: ${station.max} ${data.unit}<br>
-                        最小值: ${station.min} ${data.unit}
+                    <div style="min-width: 150px;">
+                        <strong style="font-size: 14px; color: #667eea;">${station.station_name}</strong><br>
+                        <span style="color: #666; font-size: 12px;">区域: ${station.district}</span><br><br>
+                        <table style="width: 100%; font-size: 12px;">
+                            <tr><td><strong>${data.pollutant_name} 平均值:</strong></td><td>${station.mean} ${data.unit}</td></tr>
+                            <tr><td><strong>最大值:</strong></td><td>${station.max} ${data.unit}</td></tr>
+                            <tr><td><strong>最小值:</strong></td><td>${station.min} ${data.unit}</td></tr>
+                        </table>
                     </div>
                 `;
                 marker.bindPopup(popupContent);
             });
             
             updateMapLegend(valueRange.min, valueRange.max, data.pollutant_name);
+            
+            stationMap.invalidateSize();
         }
         
         function updateMapLegend(min, max, pollutantName) {
@@ -1366,7 +1480,7 @@
             
             legend.innerHTML = colors.map(c => `
                 <div class="legend-item">
-                    <div class="legend-color" style="background: ${c.color}"></div>
+                    <div class="legend-color" style="background: ${c.color}; width: 25px; height: 25px; border-radius: 50%;"></div>
                     <span>${c.value}</span>
                 </div>
             `).join('');
@@ -1383,46 +1497,65 @@
                 if (!response.ok) return;
                 
                 const data = await response.json();
-                updateHeatmap(data);
+                lastHeatmapData = data;
+                
+                if (heatmapMapInitialized && heatmapMap) {
+                    updateHeatmap(data);
+                }
             } catch (error) {
                 console.error('加载热力图数据失败:', error);
             }
         }
         
         function updateHeatmap(data) {
+            if (!heatmapMap) return;
+            
             if (heatLayer) {
                 heatmapMap.removeLayer(heatLayer);
+                heatLayer = null;
             }
+            
+            heatmapMarkers.forEach(marker => {
+                heatmapMap.removeLayer(marker);
+            });
+            heatmapMarkers = [];
             
             const heatmapPoints = data.heatmap_points || [];
             const valueRange = data.value_range || { min: 0, max: 100 };
             
-            const leafletPoints = heatmapPoints.map(p => {
-                const intensity = (p[2] - valueRange.min) / (valueRange.max - valueRange.min);
-                return [p[1], p[0], Math.max(0.1, intensity)];
-            });
-            
-            heatLayer = L.heatLayer(leafletPoints, {
-                radius: 35,
-                blur: 20,
-                maxZoom: 15,
-                gradient: {
-                    0.1: 'blue',
-                    0.3: 'cyan',
-                    0.5: 'lime',
-                    0.7: 'yellow',
-                    0.9: 'orange',
-                    1.0: 'red'
-                }
-            }).addTo(heatmapMap);
+            if (heatmapPoints.length > 0) {
+                const leafletPoints = heatmapPoints.map(p => {
+                    const intensity = (p[2] - valueRange.min) / (valueRange.max - valueRange.min);
+                    return [p[1], p[0], Math.max(0.1, Math.min(1, intensity))];
+                });
+                
+                heatLayer = L.heatLayer(leafletPoints, {
+                    radius: 45,
+                    blur: 25,
+                    maxZoom: 15,
+                    max: 1.0,
+                    gradient: {
+                        0.0: 'blue',
+                        0.2: 'cyan',
+                        0.4: 'lime',
+                        0.6: 'yellow',
+                        0.8: 'orange',
+                        1.0: 'red'
+                    }
+                }).addTo(heatmapMap);
+            }
             
             const stations = data.stations || [];
             stations.forEach(station => {
+                if (!station.latitude || !station.longitude) {
+                    return;
+                }
+                
                 const markerHtml = `
                     <div style="
-                        background: rgba(0,0,0,0.7);
-                        width: 20px;
-                        height: 20px;
+                        background: rgba(0,0,0,0.8);
+                        width: 22px;
+                        height: 22px;
                         border-radius: 50%;
                         border: 2px solid white;
                         display: flex;
@@ -1430,57 +1563,62 @@
                         justify-content: center;
                         color: white;
                         font-weight: bold;
-                        font-size: 8px;
+                        font-size: 10px;
+                        box-shadow: 0 2px 10px rgba(0,0,0,0.3);
                     ">●</div>
                 `;
                 
                 const icon = L.divIcon({
                     html: markerHtml,
-                    className: 'heatmap-marker',
-                    iconSize: [20, 20],
-                    iconAnchor: [10, 10]
+                    className: 'custom-marker',
+                    iconSize: [22, 22],
+                    iconAnchor: [11, 11]
                 });
                 
                 const marker = L.marker([station.latitude, station.longitude], { icon: icon })
                     .addTo(heatmapMap);
                 
+                heatmapMarkers.push(marker);
+                
                 const popupContent = `
-                    <div class="tooltip">
-                        <strong>${station.station_name}</strong><br>
-                        ${data.pollutant_name} 平均值: ${station.mean} ${data.unit}
+                    <div style="min-width: 120px;">
+                        <strong style="font-size: 14px; color: #667eea;">${station.station_name}</strong><br><br>
+                        <span style="font-size: 12px;">${data.pollutant_name} 平均值: <strong>${station.mean}</strong> ${data.unit}</span>
                     </div>
                 `;
                 marker.bindPopup(popupContent);
             });
             
             updateHeatmapLegend(valueRange.min, valueRange.max, data.pollutant_name);
+            
+            heatmapMap.invalidateSize();
         }
         
         function updateHeatmapLegend(min, max, pollutantName) {
             const legend = document.getElementById('heatmapLegend');
             legend.innerHTML = `
                 <div class="legend-item">
-                    <div class="legend-color" style="background: blue"></div>
+                    <div class="legend-color" style="background: blue; width: 30px; height: 15px;"></div>
                     <span>低 (${Math.round(min)})</span>
                 </div>
                 <div class="legend-item">
-                    <div class="legend-color" style="background: cyan"></div>
+                    <div class="legend-color" style="background: cyan; width: 30px; height: 15px;"></div>
                     <span></span>
                 </div>
                 <div class="legend-item">
-                    <div class="legend-color" style="background: lime"></div>
+                    <div class="legend-color" style="background: lime; width: 30px; height: 15px;"></div>
                     <span></span>
                 </div>
                 <div class="legend-item">
-                    <div class="legend-color" style="background: yellow"></div>
+                    <div class="legend-color" style="background: yellow; width: 30px; height: 15px;"></div>
                     <span></span>
                 </div>
                 <div class="legend-item">
-                    <div class="legend-color" style="background: orange"></div>
+                    <div class="legend-color" style="background: orange; width: 30px; height: 15px;"></div>
                     <span></span>
                 </div>
                 <div class="legend-item">
-                    <div class="legend-color" style="background: red"></div>
+                    <div class="legend-color" style="background: red; width: 30px; height: 15px;"></div>
                     <span>高 (${Math.round(max)})</span>
                 </div>
             `;
